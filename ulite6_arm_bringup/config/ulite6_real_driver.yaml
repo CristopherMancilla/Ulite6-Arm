@@ -1,0 +1,24 @@
+# Parametros del driver del Lite 6 real (ulite6_real_driver.py).
+# robot_ip y add_gripper se pasan desde el launch; el resto se ajusta aqui.
+ulite6_real_driver:
+  ros__parameters:
+    robot_ip: "192.168.1.163"
+    add_gripper: true
+
+    joint_state_rate: 50.0        # Hz de publicacion de /joint_states
+    servo_rate: 100.0             # Hz de streaming en modo servo (mode 1)
+
+    # movimiento planificado inicial cuando el primer punto de la
+    # trayectoria esta en t=0 y lejos de la posicion actual
+    initial_move_speed: 0.35      # rad/s
+    start_tolerance: 0.05         # rad
+
+    # seguridad: salto maximo entre dos comandos servo consecutivos;
+    # a 100 Hz, 0.05 rad/tick equivale a 5 rad/s (mas que el maximo
+    # fisico del Lite 6); si se supera, la trayectoria se aborta
+    max_joint_step: 0.05          # rad
+
+    # gripper Lite (solo abre/cierra): posicion final de finger_joint1 a
+    # partir de la cual el objetivo se interpreta como "cerrar"
+    gripper_close_threshold: 0.00445   # m (mitad de la carrera)
+    gripper_action_time: 1.5           # s de espera tras abrir/cerrar
