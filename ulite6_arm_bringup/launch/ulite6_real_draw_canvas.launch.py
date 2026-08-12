@@ -51,6 +51,7 @@ def launch_setup(context, *args, **kwargs):
         emulate_tty=True,
         parameters=[{
             'use_sim_time': False,
+            'robot_ip': robot_ip,
             'cartesian_speed': cartesian_speed,
             'transition_time': transition_time,
         }],

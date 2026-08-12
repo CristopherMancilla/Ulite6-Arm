@@ -160,6 +160,14 @@ class ULite6RealDriver(Node):
         if not self.arm.connected:
             raise RuntimeError('Sin conexion con el robot')
 
+        try:
+            code, ew = self.arm.get_err_warn_code()
+            if code == 0 and (ew[0] or ew[1]):
+                self.get_logger().warn(
+                    'El controlador tenia error C{} / aviso W{}; se limpia. '
+                    '(consulta el significado en el manual de UFactory)'.format(ew[0], ew[1]))
+        except Exception:
+            pass
         self.arm.clean_warn()
         self.arm.clean_error()
         self.arm.motion_enable(enable=True)
@@ -170,8 +178,19 @@ class ULite6RealDriver(Node):
             'Conectado. estado={} error={}'.format(self.arm.state, self.arm.error_code))
 
     def _hardware_ok(self):
+        # estado 4 = parada por error, 5 = stop (requiere set_state(0))
         return (self.arm.connected and self.arm.error_code == 0
-                and self.arm.state != 4)
+                and self.arm.state not in (4, 5))
+
+    def _controller_error_detail(self):
+        """Codigo de error real del controlador para los mensajes de aborto."""
+        try:
+            code, ew = self.arm.get_err_warn_code()
+            if code == 0 and ew[0]:
+                return ' [error del controlador C{}]'.format(ew[0])
+        except Exception:
+            pass
+        return ''
 
     def _recover_position_mode(self):
         """Vuelve al modo posicion tras ejecutar (o abortar) en modo servo."""
@@ -331,8 +350,8 @@ class ULite6RealDriver(Node):
                 aborted_reason = 'cancelada por el cliente'
                 break
             if not self._hardware_ok():
-                aborted_reason = 'error del robot: codigo {} estado {}'.format(
-                    self.arm.error_code, self.arm.state)
+                aborted_reason = 'error del robot: codigo {} estado {}{}'.format(
+                    self.arm.error_code, self.arm.state, self._controller_error_detail())
                 break
             q = interp.sample(min(t, interp.duration))
             step = max(abs(q[i] - last_cmd[i]) for i in range(len(ARM_JOINTS)))
@@ -342,7 +361,8 @@ class ULite6RealDriver(Node):
                 break
             code = self.arm.set_servo_angle_j(angles=q, is_radian=True)
             if code != 0:
-                aborted_reason = 'set_servo_angle_j fallo con codigo {}'.format(code)
+                aborted_reason = 'set_servo_angle_j fallo con codigo {}{}'.format(
+                    code, self._controller_error_detail())
                 break
             last_cmd = q
             if t >= next_fb:

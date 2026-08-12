@@ -45,15 +45,15 @@ from urdf_parser_py import urdf as urdf_parser
 ARM_JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'joint5', 'joint6']
 
 # vertices del lienzo enseñados en el robot (mm y grados, frame base)
-P0_DEFAULT = [85.0, 0.0, 69.7, -180.0, 0.0, 0.0]      # posicion inicial
+P0_DEFAULT = [250.2, 0.5, 223.8, -179.9, -90, 0]      # posicion inicial con la herramienta
 #P1_DEFAULT = [99.6, 131.4, 20.6, 174.5, 3.2, -4.7]
-P1_DEFAULT = [99.6, 131.4, 20.6, -180.0, 0.0, 0.0]
+P1_DEFAULT = [283, 146.2, 78.5, -104.8, -87.7, -73.2]
 #P2_DEFAULT = [363.4, 139.0, 32.1, -170.4, -9.7, 5.8]
-P2_DEFAULT = [363.4, 139.0, 20.6, -180.0, 0.0, 0.0]
+P2_DEFAULT = [283, -128.1, 78.5, -104.8, -87.7, -73.2]
 #P3_DEFAULT = [376.1, -125.8, 22.0, 176.3, -11.7, -4.0]
-P3_DEFAULT = [376.1, -125.8, 20.6, -180.0, 0.0, 0.0]
+P3_DEFAULT = [516.7, -128.1, 78.5, -104.8, -87.7, -73.2]
 #P4_DEFAULT = [106.6, -133.2, 19.3, 178.5, 1.1, -51.9]
-P4_DEFAULT = [106.6, -133.2, 20.6, -180.0, 0.0, 0.0]
+P4_DEFAULT = [516.7, 146.2, 78.5, -104.8, -87.7, -73.2]
 
 def _urdf_origin_to_kdl_frame(origin):
     xyz = origin.xyz if origin is not None and origin.xyz is not None else [0.0, 0.0, 0.0]
