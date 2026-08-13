@@ -96,6 +96,54 @@ ros2 launch ulite6_arm_bringup ulite6_real_draw_square.launch.py \
 Los parametros del driver (tasas, tolerancias, umbral del gripper) estan en
 [config/ulite6_real_driver.yaml](config/ulite6_real_driver.yaml).
 
+Ejecutar un **trabajo real generado por la pagina web**
+(`robot_service_web_page/backend`): el cliente sube/toma una foto, paga en
+RBT, y el backend guarda las coordenadas del retrato en
+`backend/jobs/job_<id>.json` (ver `backend/services/image_service.py`).
+Este nodo lee ese JSON y traza cada contorno sobre el **lienzo real**,
+delimitado por los 4 vertices enseñados en el robot (**EL BRAZO SE
+MUEVE**: despeja el area y ten a mano el paro de emergencia):
+
+```bash
+ros2 launch ulite6_arm_bringup ulite6_real_run_trajectory.launch.py \
+    trajectory_file:=/home/cristopher-mancilla/robot_service_web_page/backend/jobs/job_1786589112.json
+```
+
+* Los 4 vertices del lienzo (`canvas_p_min_min`, `canvas_p_min_max`,
+  `canvas_p_max_max`, `canvas_p_max_min`; formato UFactory Studio, mm y
+  grados respecto a la base) estan hardcodeados por defecto en
+  [scripts/ulite6_run_trajectory.py](scripts/ulite6_run_trajectory.py)
+  (`CANVAS_*_DEFAULT`), enseñados junto con `P1_DEFAULT..P4_DEFAULT` de
+  `draw_canvas_square.py`. Cada punto (x,y) en cm del JSON se normaliza
+  dentro del area de trabajo del backend (`workspace_x_min_cm..
+  workspace_y_max_cm`, que deben coincidir con `X_MIN/X_MAX/Y_MIN/Y_MAX`
+  de `image_service.py`) y se interpola bilinealmente entre esos 4
+  vertices. Si el primer trazo sale reflejado o rotado respecto al
+  lienzo fisico, reasigna que vertice va en cada esquina (pasando los
+  parametros `canvas_p_*` en el launch o editando los defaults).
+* El brazo siempre pasa por una posicion inicial/final ("home") conocida
+  antes y despues del trabajo: actual → home → primer contorno → ... →
+  ultimo contorno → home (igual que actual → p0 → p1...p4 → p0 en
+  `draw_canvas_square.py`). `home_joints_deg` (grados, por defecto
+  `[0, 0, 5, 0, -85, 0]`) ya son los angulos articulares de esa pose, asi
+  que no requiere IK; `home_pose_mm_deg` (mm/grados, por defecto la
+  misma pose que `P0_DEFAULT`) es solo la pose cartesiana equivalente,
+  usada como chequeo: el nodo compara `FK(home_joints_deg)` contra ella y
+  avisa si difieren mas de 5 mm.
+* `draw_offset`: altura del TCP sobre el lienzo al trazar (m); por
+  defecto 0.0 porque los 4 vertices ya son la altura de contacto
+  enseñada. `hover_offset`: altura de aproximacion/viaje en vacio (m).
+* `cartesian_speed`: velocidad al trazar (m/s); `travel_speed`: velocidad
+  en los desplazamientos en vacio entre contornos (m/s, mas rapido).
+* `transition_time`: duracion de los movimientos grandes al inicio
+  (posicion actual → primer contorno) y al final (ultimo contorno →
+  posicion actual).
+
+El nodo (`scripts/ulite6_run_trajectory.py`) reutiliza la misma tuberia de
+IK con PyKDL y `FollowJointTrajectory` que `draw_test.py` /
+`draw_canvas_square.py`; no requiere MoveIt ni el SDK de xArm
+directamente.
+
 ## Prueba rapida sin trayectoria
 
 ```bash

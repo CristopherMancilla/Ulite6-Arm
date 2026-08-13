@@ -10,6 +10,7 @@ find_package(ament_cmake REQUIRED)
 install(PROGRAMS
   scripts/ulite6_real_driver.py
   scripts/draw_canvas_square.py
+  scripts/ulite6_run_trajectory.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
