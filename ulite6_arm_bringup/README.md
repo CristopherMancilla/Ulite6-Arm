@@ -99,14 +99,40 @@ Los parametros del driver (tasas, tolerancias, umbral del gripper) estan en
 Ejecutar un **trabajo real generado por la pagina web**
 (`robot_service_web_page/backend`): el cliente sube/toma una foto, paga en
 RBT, y el backend guarda las coordenadas del retrato en
-`backend/jobs/job_<id>.json` (ver `backend/services/image_service.py`).
-Este nodo lee ese JSON y traza cada contorno sobre el **lienzo real**,
-delimitado por los 4 vertices enseñados en el robot (**EL BRAZO SE
-MUEVE**: despeja el area y ten a mano el paro de emergencia):
+`backend/jobs/job_<cliente>_<id>.json` (ver
+`backend/services/image_service.py`). Este nodo lee ese JSON y traza cada
+contorno sobre el lienzo, delimitado por los 4 vertices enseñados en el
+robot.
+
+**Recomendado: verifica primero el trazo en SIMULACION** (Gazebo, sin
+riesgo fisico) antes de correrlo sobre el robot real. Es el mismo nodo
+(`ulite6_run_trajectory.py`) — no depende de si el action server
+`/ulite6_traj_controller/follow_joint_trajectory` lo sirve el driver real o
+`ros2_control` en Gazebo — asi que valida exactamente la misma
+planificacion (IK, forma del trazo, si algun punto queda fuera de alcance)
+sin mover el hardware:
+
+```bash
+ros2 launch ulite6_arm_bringup ulite6_sim_run_trajectory.launch.py \
+    trajectory_file:=/home/cristopher-mancilla/robot_service_web_page/backend/jobs/job_juan_perez_1786589112.json
+```
+
+Levanta la simulacion sobre la mesa
+([`ulite6_table_gazebo.launch.py`](../ulite6_arm_gazebo/launch/ulite6_table_gazebo.launch.py)
+del paquete `ulite6_arm_gazebo`, la misma que usa `draw_test.py`) y ejecuta
+la trayectoria ahi; acepta los mismos parametros `canvas_p_*`,
+`home_joints_deg`/`home_pose_mm_deg`, `draw_offset`, `hover_offset`,
+`cartesian_speed`, `travel_speed`, `transition_time`, `settle_pause` y
+`max_step` descritos abajo. Cierra Gazebo (Ctrl+C) al terminar de revisar
+el trazo.
+
+Una vez verificado en simulacion, ejecuta sobre el **robot real**
+(**EL BRAZO SE MUEVE**: despeja el area y ten a mano el paro de
+emergencia):
 
 ```bash
 ros2 launch ulite6_arm_bringup ulite6_real_run_trajectory.launch.py \
-    trajectory_file:=/home/cristopher-mancilla/robot_service_web_page/backend/jobs/job_1786589112.json
+    trajectory_file:=/home/cristopher-mancilla/robot_service_web_page/backend/jobs/job_juan_perez_1786589112.json
 ```
 
 * Los 4 vertices del lienzo (`canvas_p_min_min`, `canvas_p_min_max`,
