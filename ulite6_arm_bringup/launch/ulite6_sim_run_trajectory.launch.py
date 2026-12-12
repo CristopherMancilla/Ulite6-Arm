@@ -26,6 +26,8 @@ from launch_ros.substitutions import FindPackageShare
 
 def generate_launch_description():
     trajectory_file = LaunchConfiguration('trajectory_file')
+    canvas_z_mm = LaunchConfiguration('canvas_z_mm')
+    canvas_margin_mm = LaunchConfiguration('canvas_margin_mm')
     draw_offset = LaunchConfiguration('draw_offset')
     hover_offset = LaunchConfiguration('hover_offset')
     cartesian_speed = LaunchConfiguration('cartesian_speed')
@@ -53,6 +55,8 @@ def generate_launch_description():
         parameters=[{
             'use_sim_time': True,
             'trajectory_file': trajectory_file,
+            'canvas_z_mm': canvas_z_mm,
+            'canvas_margin_mm': canvas_margin_mm,
             'draw_offset': draw_offset,
             'hover_offset': hover_offset,
             'cartesian_speed': cartesian_speed,
@@ -66,6 +70,10 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('trajectory_file', default_value='',
                               description='Ruta absoluta al job_<cliente>_<id>.json generado por el backend'),
+        DeclareLaunchArgument('canvas_z_mm', default_value='83.0',
+                              description='Altura Z (mm) de contacto del efector final sobre el lienzo, aplicada a las 4 esquinas enseñadas'),
+        DeclareLaunchArgument('canvas_margin_mm', default_value='20.0',
+                              description='Cuanto puede el trazo sobrepasar el cuadrilatero enseñado (mm, por lado); minimo 20.0'),
         DeclareLaunchArgument('draw_offset', default_value='0.0',
                               description='Altura del TCP sobre el lienzo al trazar (m); el lienzo enseñado ya es la altura de contacto'),
         DeclareLaunchArgument('hover_offset', default_value='0.06',

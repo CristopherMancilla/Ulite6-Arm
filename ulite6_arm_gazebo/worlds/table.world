@@ -17,18 +17,28 @@
       <pose>0.0 -0.84 0 0 0 0</pose>
     </include>
 
-    <!-- Lienzo blanco de 40x40 cm sobre la mesa, dentro del espacio de
-         trabajo del robot (base en (-0.2, -0.5, 1.021), alcance ~0.44 m):
-         el centro del lienzo queda a 0.28 m de la base.
-         La superficie de la mesa (1.5 x 0.8 m) queda a z=1.015 -->
+    <!-- Lienzo blanco de 30x30 cm y 15 mm de espesor sobre la mesa. Es
+         solo una referencia visual (sin <collision>, para no interferir
+         con el movimiento del brazo): la trayectoria real
+         (ulite6_run_trajectory.py) usa las alturas/coordenadas enseñadas
+         en el robot fisico (CANVAS_*_DEFAULT), sin relacion directa con
+         este lienzo simulado.
+         Modelo "Table" de Fuel: 1.5 x 0.8 m, centrado en (0, -0.84),
+         superficie a z=1.015 (ver model.sdf del modelo table). La base del
+         robot esta en (-0.2, -0.5, 1.021) con orientacion de spawn -90
+         (ver gazebo_spawn_entity_node en ulite6_table_gazebo.launch.py).
+         Pose actual: X = -0.18 (base en -0.2, +20 mm), Y = -0.8 (0.3 m de
+         la base a lo largo del eje X local del robot / -Y global -- ver
+         CANVAS_*_DEFAULT en ulite6_run_trajectory.py), Z = 1.015 + 0.0075
+         (mitad del espesor de 15 mm) = 1.0225, apoyado sobre la mesa. -->
     <model name="canvas">
       <static>true</static>
-      <pose>-0.2 -0.78 1.0175 0 0 0</pose>
+      <pose>-0.18 -0.8 1.0225 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry>
             <box>
-              <size>0.4 0.4 0.005</size>
+              <size>0.3 0.3 0.015</size>
             </box>
           </geometry>
           <material>
@@ -37,13 +47,6 @@
             <specular>0.2 0.2 0.2 1</specular>
           </material>
         </visual>
-        <collision name="collision">
-          <geometry>
-            <box>
-              <size>0.4 0.4 0.005</size>
-            </box>
-          </geometry>
-        </collision>
       </link>
     </model>
 

@@ -111,11 +111,68 @@ class ULite6RealDriver(Node):
         self.declare_parameter('gripper_close_threshold', GRIPPER_CLOSED_POS / 2.0)
         self.declare_parameter('gripper_action_time', 1.5)    # s
 
+        # lazo PID externo, opcional, por articulacion (orden ARM_JOINTS):
+        # corrige el setpoint que se manda por set_servo_angle_j con el
+        # error entre la posicion real (self.arm.angles) y la posicion
+        # deseada de la spline. El servo interno del firmware del Lite 6
+        # no expone sus propias ganancias, asi que este es el unico lazo
+        # de control que se puede sintonizar (p.ej. con Ziegler-Nichols)
+        # sobre el robot real. Ganancias en 0.0 (default) = sin correccion,
+        # streaming puro en lazo abierto (comportamiento original).
+        self.declare_parameter('pid_kp', [0.0] * len(ARM_JOINTS))
+        self.declare_parameter('pid_ki', [0.0] * len(ARM_JOINTS))
+        self.declare_parameter('pid_kd', [0.0] * len(ARM_JOINTS))
+        self.declare_parameter('pid_i_clamp', [0.0] * len(ARM_JOINTS))  # rad, anti-windup
+
+        # metodo de rele (Astrom-Hagglund) para hallar Ku/Tu sin necesidad
+        # de llevar el lazo PID hasta la inestabilidad real: mientras esta
+        # activo (0 <= relay_joint_index < 6), ESA articulacion ignora la
+        # trayectoria pedida y en cada tick manda centro+amplitud o
+        # centro-amplitud segun el signo del error (centro = posicion al
+        # arrancar la trayectoria), generando un ciclo limite acotado y
+        # estable por diseño. Ku = 4*amplitud_rele / (pi*amplitud_oscilacion
+        # medida); Tu = periodo de esa oscilacion medido en /joint_states.
+        # relay_joint_index=-1 (default) = desactivado, no afecta a pid_*.
+        self.declare_parameter('relay_joint_index', -1)
+        self.declare_parameter('relay_amplitude_deg', 1.0)
+        # banda muerta alrededor del centro: el rele solo conmuta cuando
+        # |error| supera esto, para no disparar con ruido de cuantizacion
+        # del encoder ni con el propio lazo a 100 Hz cruzando cero cada
+        # tick (eso da un periodo pegado al Nyquist del lazo, no el
+        # periodo mecanico real de la articulacion)
+        self.declare_parameter('relay_hysteresis_deg', 2.0)
+
+        # herramientas de diagnostico para sintonizacion (Z-N/rele) que NO
+        # deben quedar activas en un trabajo real:
+        #
+        # clamp_instead_of_abort: en vez de abortar toda la trayectoria
+        # cuando un tick pide un salto mayor a max_joint_step, recorta ese
+        # comando al maximo permitido y sigue -- el limite de velocidad
+        # fisico se sigue respetando, pero una sola muestra de
+        # retroalimentacion ruidosa ya no corta la prueba antes de poder
+        # ver si hay oscilacion sostenida. Default False = comportamiento
+        # original (abortar), que es lo que se quiere en un trabajo real.
+        self.declare_parameter('clamp_instead_of_abort', False)
+        # feedback_filter_window: promedio movil de N muestras de
+        # self.arm.angles antes de usarlo en el error del PID/rele y en el
+        # chequeo de salto. Default 1 = sin filtrar (comportamiento
+        # original). Suaviza ruido puntual de una sola muestra sin
+        # enmascarar una oscilacion real (que persiste en varias muestras
+        # seguidas).
+        self.declare_parameter('feedback_filter_window', 1)
+
         ip = self.get_parameter('robot_ip').value
         self.add_gripper = bool(self.get_parameter('add_gripper').value)
 
         self.get_logger().info('Conectando con el Lite 6 en {} ...'.format(ip))
-        self.arm = XArmAPI(ip, is_radian=True, do_not_open=True)
+        # report_type='real': canal de reporte liviano de alta frecuencia
+        # (solo posicion/velocidad), en vez del 'rich' por defecto (con
+        # info extra de colision/FT/CGPIO que se actualiza mucho mas lento
+        # -- self.arm.angles quedaba "congelado" varios ticks y saltaba de
+        # golpe, lo cual disparaba el limite de seguridad max_joint_step
+        # del lazo PID externo). Necesario para que self.arm.angles se
+        # actualice a un ritmo compatible con el streaming a 100 Hz.
+        self.arm = XArmAPI(ip, is_radian=True, do_not_open=True, report_type='real')
         self._connect_and_setup()
 
         self._busy_lock = threading.Lock()
@@ -330,6 +387,46 @@ class ULite6RealDriver(Node):
         max_step = self.get_parameter('max_joint_step').value
         period = 1.0 / servo_rate
 
+        n = len(ARM_JOINTS)
+        kp = self.get_parameter('pid_kp').value
+        ki = self.get_parameter('pid_ki').value
+        kd = self.get_parameter('pid_kd').value
+        i_clamp = self.get_parameter('pid_i_clamp').value
+        pid_active = any(kp) or any(ki) or any(kd)
+        integral = [0.0] * n
+        prev_error = [0.0] * n
+
+        relay_joint_index = self.get_parameter('relay_joint_index').value
+        relay_active = 0 <= relay_joint_index < n
+        relay_center = 0.0
+        relay_amplitude = 0.0
+        relay_hysteresis = 0.0
+        relay_state = 1
+        if relay_active:
+            relay_center = positions[0][relay_joint_index]
+            relay_amplitude = math.radians(self.get_parameter('relay_amplitude_deg').value)
+            relay_hysteresis = math.radians(self.get_parameter('relay_hysteresis_deg').value)
+            # el propio salto centro+d <-> centro-d no puede violar
+            # max_joint_step, o cada conmutacion abortaria la trayectoria
+            if 2.0 * relay_amplitude >= max_step:
+                relay_amplitude = max_step / 2.0 * 0.9
+                self.get_logger().warn(
+                    'relay_amplitude_deg recortada a {:.3f} rad para no violar '
+                    'max_joint_step en cada conmutacion'.format(relay_amplitude))
+            self.get_logger().info(
+                'Rele activo en joint{}: centro={:.4f} rad, amplitud=+-{:.4f} rad, '
+                'histeresis=+-{:.4f} rad'.format(
+                    relay_joint_index + 1, relay_center, relay_amplitude, relay_hysteresis))
+
+        clamp_instead_of_abort = bool(self.get_parameter('clamp_instead_of_abort').value)
+        filter_window = max(1, self.get_parameter('feedback_filter_window').value)
+        feedback_history = [[] for _ in range(n)]
+        if clamp_instead_of_abort or filter_window > 1:
+            self.get_logger().warn(
+                'Herramientas de diagnostico activas (NO usar en un trabajo real): '
+                'clamp_instead_of_abort={}, feedback_filter_window={}'.format(
+                    clamp_instead_of_abort, filter_window))
+
         self.get_logger().info(
             'Ejecutando trayectoria: {} puntos, {:.1f} s, modo servo a {:.0f} Hz'.format(
                 len(goal.trajectory.points), interp.duration, servo_rate))
@@ -354,17 +451,63 @@ class ULite6RealDriver(Node):
                     self.arm.error_code, self.arm.state, self._controller_error_detail())
                 break
             q = interp.sample(min(t, interp.duration))
-            step = max(abs(q[i] - last_cmd[i]) for i in range(len(ARM_JOINTS)))
-            if step > max_step:
-                aborted_reason = ('salto de {:.3f} rad en un tick (> max_joint_step); '
-                                  'trayectoria demasiado rapida'.format(step))
-                break
-            code = self.arm.set_servo_angle_j(angles=q, is_radian=True)
+            if pid_active or relay_active:
+                raw_actual = self.arm.angles
+                actual = [0.0] * n
+                for i in range(n):
+                    feedback_history[i].append(raw_actual[i])
+                    if len(feedback_history[i]) > filter_window:
+                        feedback_history[i].pop(0)
+                    actual[i] = sum(feedback_history[i]) / len(feedback_history[i])
+                q_cmd = [0.0] * n
+                for i in range(n):
+                    if relay_active and i == relay_joint_index:
+                        # rele Astrom-Hagglund con histeresis: ignora
+                        # q_deseado, conmuta centro+-amplitud solo cuando
+                        # |error| supera la histeresis (si no, mantiene el
+                        # signo anterior -- banda muerta contra ruido/
+                        # chattering al ritmo del lazo)
+                        error = relay_center - actual[i]
+                        if error > relay_hysteresis:
+                            relay_state = 1
+                        elif error < -relay_hysteresis:
+                            relay_state = -1
+                        q_cmd[i] = relay_center + relay_state * relay_amplitude
+                        continue
+                    if pid_active:
+                        error = q[i] - actual[i]
+                        integral[i] = max(-i_clamp[i], min(i_clamp[i], integral[i] + error * period))
+                        deriv = (error - prev_error[i]) / period
+                        prev_error[i] = error
+                        q_cmd[i] = q[i] + kp[i] * error + ki[i] * integral[i] + kd[i] * deriv
+                    else:
+                        q_cmd[i] = q[i]
+            else:
+                q_cmd = q
+            if clamp_instead_of_abort:
+                # satura cada articulacion al maximo paso permitido en vez
+                # de abortar toda la trayectoria -- el limite de velocidad
+                # fisico se sigue respetando (nunca se manda un salto mayor
+                # a max_joint_step), pero una sola muestra de
+                # retroalimentacion ruidosa ya no corta la prueba
+                for i in range(len(ARM_JOINTS)):
+                    delta = q_cmd[i] - last_cmd[i]
+                    if delta > max_step:
+                        q_cmd[i] = last_cmd[i] + max_step
+                    elif delta < -max_step:
+                        q_cmd[i] = last_cmd[i] - max_step
+            else:
+                step = max(abs(q_cmd[i] - last_cmd[i]) for i in range(len(ARM_JOINTS)))
+                if step > max_step:
+                    aborted_reason = ('salto de {:.3f} rad en un tick (> max_joint_step); '
+                                      'trayectoria demasiado rapida'.format(step))
+                    break
+            code = self.arm.set_servo_angle_j(angles=q_cmd, is_radian=True)
             if code != 0:
                 aborted_reason = 'set_servo_angle_j fallo con codigo {}{}'.format(
                     code, self._controller_error_detail())
                 break
-            last_cmd = q
+            last_cmd = q_cmd
             if t >= next_fb:
                 next_fb = t + 0.2
                 feedback.desired.positions = list(q)

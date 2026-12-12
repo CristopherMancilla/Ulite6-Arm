@@ -68,6 +68,11 @@ def launch_setup(context, *args, **kwargs):
         }.items(),
     )
 
+    # Y = -1.571 (-90, equivalente a rotar 180 respecto a la orientacion
+    # anterior de 1.571/90): con esta orientacion el eje X local del robot
+    # (donde caen las coordenadas reales del lienzo enseñado, ver
+    # CANVAS_*_DEFAULT en ulite6_run_trajectory.py) apunta hacia el area
+    # util de la mesa en vez de hacia afuera de ella.
     gazebo_spawn_entity_node = Node(
         package='ros_gz_sim',
         executable='create',
@@ -78,7 +83,7 @@ def launch_setup(context, *args, **kwargs):
             '-x', '-0.2',
             '-y', '-0.5',
             '-z', '1.021',
-            '-Y', '1.571',
+            '-Y', '-1.571',
         ],
         parameters=[{'use_sim_time': True}],
     )

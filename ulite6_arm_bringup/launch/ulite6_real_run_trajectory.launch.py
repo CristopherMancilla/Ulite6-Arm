@@ -13,6 +13,8 @@ Uso:
         trajectory_file:=/home/cristopher-mancilla/robot_service_web_page/backend/jobs/job_1786589112.json
     ros2 launch ulite6_arm_bringup ulite6_real_run_trajectory.launch.py \
         trajectory_file:=/ruta/al/job.json robot_ip:=192.168.1.163 cartesian_speed:=0.015
+    ros2 launch ulite6_arm_bringup ulite6_real_run_trajectory.launch.py \
+        trajectory_file:=/ruta/al/job.json canvas_z_mm:=83.5
 """
 
 import os
@@ -31,6 +33,7 @@ def launch_setup(context, *args, **kwargs):
     show_rviz = LaunchConfiguration('show_rviz')
 
     trajectory_file = LaunchConfiguration('trajectory_file')
+    canvas_z_mm = float(LaunchConfiguration('canvas_z_mm').perform(context))
     draw_offset = float(LaunchConfiguration('draw_offset').perform(context))
     hover_offset = float(LaunchConfiguration('hover_offset').perform(context))
     cartesian_speed = float(LaunchConfiguration('cartesian_speed').perform(context))
@@ -58,6 +61,7 @@ def launch_setup(context, *args, **kwargs):
         parameters=[{
             'use_sim_time': False,
             'trajectory_file': trajectory_file,
+            'canvas_z_mm': canvas_z_mm,
             'draw_offset': draw_offset,
             'hover_offset': hover_offset,
             'cartesian_speed': cartesian_speed,
@@ -78,6 +82,8 @@ def generate_launch_description():
         DeclareLaunchArgument('show_rviz', default_value='true'),
         DeclareLaunchArgument('trajectory_file', default_value='',
                               description='Ruta absoluta al job_<id>.json generado por el backend'),
+        DeclareLaunchArgument('canvas_z_mm', default_value='83.0',
+                              description='Altura Z (mm) de contacto del efector final sobre el lienzo, aplicada a las 4 esquinas enseñadas'),
         DeclareLaunchArgument('draw_offset', default_value='0.0',
                               description='Altura del TCP sobre el lienzo al trazar (m); el lienzo enseñado ya es la altura de contacto'),
         DeclareLaunchArgument('hover_offset', default_value='0.06',

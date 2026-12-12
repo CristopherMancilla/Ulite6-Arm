@@ -11,6 +11,8 @@ install(PROGRAMS
   scripts/ulite6_real_driver.py
   scripts/draw_canvas_square.py
   scripts/ulite6_run_trajectory.py
+  scripts/ulite6_move_to_p0.py
+  scripts/ulite6_verify_work_square.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

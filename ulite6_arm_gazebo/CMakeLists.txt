@@ -26,7 +26,7 @@ install(DIRECTORY
 )
 
 install(PROGRAMS
-  scripts/draw_square.py
+  scripts/draw_test.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

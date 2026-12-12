@@ -73,10 +73,11 @@ ARM_JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'joint5', 'joint6']
 
 # vertices del lienzo real enseñados en el robot (mm y grados, frame base;
 # mismo lienzo que P1_DEFAULT..P4_DEFAULT en draw_canvas_square.py)
-CANVAS_MIN_MIN_DEFAULT = [282.5, -128.1, 78.5, -104.8, -87.7, -73.2]
-CANVAS_MIN_MAX_DEFAULT = [282.5, 146.2, 78.5, -104.8, -87.7, -73.2]
-CANVAS_MAX_MAX_DEFAULT = [516.7, 146.2, 78.5, -104.8, -87.7, -73.2]
-CANVAS_MAX_MIN_DEFAULT = [516.7, -128.1, 78.5, -104.8, -87.7, -73.2]
+CANVAS_CONTACT_Z_MM = 83.0  # altura de contacto del efector final sobre el lienzo
+CANVAS_MIN_MIN_DEFAULT = [282.5, -128.1, CANVAS_CONTACT_Z_MM, -104.8, -87.7, -73.2]
+CANVAS_MIN_MAX_DEFAULT = [282.5, 146.2, CANVAS_CONTACT_Z_MM, -104.8, -87.7, -73.2]
+CANVAS_MAX_MAX_DEFAULT = [516.7, 146.2, CANVAS_CONTACT_Z_MM, -104.8, -87.7, -73.2]
+CANVAS_MAX_MIN_DEFAULT = [516.7, -128.1, CANVAS_CONTACT_Z_MM, -104.8, -87.7, -73.2]
 
 # posicion inicial ("home") enseñada en el robot -- misma que P0_DEFAULT en
 # draw_canvas_square.py. home_joints ya son los angulos articulares de esa
@@ -85,6 +86,11 @@ CANVAS_MAX_MIN_DEFAULT = [516.7, -128.1, 78.5, -104.8, -87.7, -73.2]
 # consistencia (FK(home_joints) debe coincidir con esta pose).
 HOME_JOINTS_DEG_DEFAULT = [0.0, 0.0, 5.0, 0.0, -85.0, 0.0]
 HOME_POSE_MM_DEG_DEFAULT = [250.2, 0.5, 223.8, -179.9, -90.0, 0.0]
+
+# diferencia maxima permitida (mm, por lado) entre el area de trabajo del
+# backend y el lienzo real enseñado -- ver 'canvas_margin_mm' mas abajo.
+# Nunca puede ser menor a este valor.
+CANVAS_MARGIN_MM_MIN = 20.0
 
 
 def _urdf_origin_to_kdl_frame(origin):
@@ -168,6 +174,20 @@ class TrajectoryRunner(Node):
         self.declare_parameter('canvas_p_min_max', CANVAS_MIN_MAX_DEFAULT)
         self.declare_parameter('canvas_p_max_max', CANVAS_MAX_MAX_DEFAULT)
         self.declare_parameter('canvas_p_max_min', CANVAS_MAX_MIN_DEFAULT)
+        # altura Z (mm) de contacto del efector final sobre el lienzo,
+        # sobreescribe la Z de las 4 esquinas de arriba -- para ajustar la
+        # altura de trazado sin tener que repetirla en cada punto
+        self.declare_parameter('canvas_z_mm', CANVAS_CONTACT_Z_MM)
+
+        # diferencia maxima (mm, por lado) entre el area de trabajo del
+        # backend y el trazo real: cuanto puede el trazo sobrepasar el
+        # cuadrilatero enseñado para aprovechar mejor el lienzo fisico (que
+        # suele ser mas grande que el cuadrado exacto enseñado). El trazo
+        # sigue escalado uniformemente (sin deformar): se agranda hasta que
+        # el eje mas restrictivo llega exactamente a este margen; el otro
+        # eje puede quedar con margen menor (nunca mayor a este limite).
+        # No puede ser menor a CANVAS_MARGIN_MM_MIN (se recorta si lo es).
+        self.declare_parameter('canvas_margin_mm', CANVAS_MARGIN_MM_MIN)
 
         # posicion inicial/final ("home") -- ver comentario junto a las
         # constantes HOME_*_DEFAULT arriba
@@ -185,6 +205,7 @@ class TrajectoryRunner(Node):
 
         self.urdf_xml = None
         self.joint_state = None
+        self._canvas_margin_mm = None
 
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, 'robot_description', self._on_urdf, qos)
@@ -226,29 +247,62 @@ class TrajectoryRunner(Node):
     # ------------------------------------------------------------------
     def _canvas_corners_m(self):
         """Las 4 esquinas del lienzo (parametros mm/grados) en metros,
-        indexadas por (u, v) con u,v en {0, 1}."""
+        indexadas por (u, v) con u,v en {0, 1}. La Z se sobreescribe con
+        'canvas_z_mm' (altura de contacto sobre el lienzo)."""
         corners = {
             (0, 0): self.get_parameter('canvas_p_min_min').value,
             (0, 1): self.get_parameter('canvas_p_min_max').value,
             (1, 1): self.get_parameter('canvas_p_max_max').value,
             (1, 0): self.get_parameter('canvas_p_max_min').value,
         }
-        return {k: (p[0] / 1000.0, p[1] / 1000.0, p[2] / 1000.0) for k, p in corners.items()}
+        z_m = self.get_parameter('canvas_z_mm').value / 1000.0
+        return {k: (p[0] / 1000.0, p[1] / 1000.0, z_m) for k, p in corners.items()}
 
     def _canvas_point_in_base(self, x_cm, y_cm, z_offset, corners):
         """(x_cm, y_cm) del backend -> punto 3D en la base del robot,
-        interpolando bilinealmente el cuadrilatero enseñado."""
+        interpolando bilinealmente el cuadrilatero enseñado.
+
+        Usa una escala uniforme (misma en X e Y) para no deformar el
+        dibujo: ajusta el area de trabajo del backend dentro del lienzo
+        real centrando el margen que sobre en el eje mas holgado -- mismo
+        criterio que procesar_imagen() en el backend (escala =
+        min(escala_x, escala_y)). Normalizar u y v de forma independiente
+        (como antes) estira cada eje para llenar el lienzo por separado, lo
+        que deforma el trazo si el area de trabajo y el lienzo enseñado no
+        tienen la misma relacion de aspecto.
+
+        El parametro 'canvas_margin_mm' agranda el trazo permitiendole
+        sobrepasar el cuadrilatero enseñado hasta ese margen por lado (u y
+        v pueden salir levemente de [0, 1]; la interpolacion bilineal
+        extrapola con naturalidad a lo largo de los lados del lienzo). El
+        eje mas restrictivo llega exactamente a ese margen; el otro nunca
+        lo supera.
+        """
         x_min = self.get_parameter('workspace_x_min_cm').value
         x_max = self.get_parameter('workspace_x_max_cm').value
         y_min = self.get_parameter('workspace_y_min_cm').value
         y_max = self.get_parameter('workspace_y_max_cm').value
-        u = (x_cm - x_min) / (x_max - x_min)
-        v = (y_cm - y_min) / (y_max - y_min)
+        ws_width_cm = x_max - x_min
+        ws_height_cm = y_max - y_min
+        margin_cm = self._canvas_margin_mm / 10.0
 
         x00, y00, z00 = corners[(0, 0)]
         x01, y01, z01 = corners[(0, 1)]
         x11, y11, z11 = corners[(1, 1)]
         x10, y10, z10 = corners[(1, 0)]
+
+        # longitud (cm) de los lados u y v del lienzo enseñado, promediando
+        # los dos lados opuestos por si el cuadrilatero no es perfectamente
+        # rectangular
+        canvas_width_cm = 100.0 * 0.5 * (
+            math.hypot(x10 - x00, y10 - y00) + math.hypot(x11 - x01, y11 - y01))
+        canvas_height_cm = 100.0 * 0.5 * (
+            math.hypot(x01 - x00, y01 - y00) + math.hypot(x11 - x10, y11 - y10))
+
+        scale = min((canvas_width_cm + 2 * margin_cm) / ws_width_cm,
+                    (canvas_height_cm + 2 * margin_cm) / ws_height_cm)
+        u = 0.5 + (x_cm - (x_min + x_max) / 2.0) * scale / canvas_width_cm
+        v = 0.5 + (y_cm - (y_min + y_max) / 2.0) * scale / canvas_height_cm
 
         x = (1 - u) * (1 - v) * x00 + u * (1 - v) * x10 + (1 - u) * v * x01 + u * v * x11
         y = (1 - u) * (1 - v) * y00 + u * (1 - v) * y10 + (1 - u) * v * y01 + u * v * y11
@@ -293,6 +347,14 @@ class TrajectoryRunner(Node):
         self.get_logger().info(
             'Trabajo de {}: {} contornos, {} puntos ({})'.format(
                 client_name, len(contours), total_points, path))
+
+        margin_mm = self.get_parameter('canvas_margin_mm').value
+        if margin_mm < CANVAS_MARGIN_MM_MIN:
+            self.get_logger().warn(
+                'canvas_margin_mm={:.1f} es menor al minimo permitido '
+                '({:.1f} mm); se usa el minimo.'.format(margin_mm, CANVAS_MARGIN_MM_MIN))
+            margin_mm = CANVAS_MARGIN_MM_MIN
+        self._canvas_margin_mm = margin_mm
 
         robot = urdf_parser.Robot.from_xml_string(self.urdf_xml)
         tip = self.get_parameter('tip_link').value

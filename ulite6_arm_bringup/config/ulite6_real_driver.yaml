@@ -5,7 +5,7 @@ ulite6_real_driver:
     robot_ip: "192.168.1.163"
     add_gripper: true
 
-    joint_state_rate: 50.0        # Hz de publicacion de /joint_states
+    joint_state_rate: 200.0       # Hz de publicacion de /joint_states
     servo_rate: 100.0             # Hz de streaming en modo servo (mode 1)
 
     # movimiento planificado inicial cuando el primer punto de la
@@ -22,3 +22,52 @@ ulite6_real_driver:
     # partir de la cual el objetivo se interpreta como "cerrar"
     gripper_close_threshold: 0.00445   # m (mitad de la carrera)
     gripper_action_time: 1.5           # s de espera tras abrir/cerrar
+
+    # lazo PID externo opcional, por articulacion (orden joint1..joint6).
+    # El firmware del Lite 6 no expone sus propias ganancias de servo, asi
+    # que esto corrige en Python el setpoint que se envia por
+    # set_servo_angle_j usando el error entre la posicion real y la
+    # deseada. En 0.0 (default) no hace nada: streaming en lazo abierto,
+    # igual que antes. Para sintonizar con Ziegler-Nichols: dejar ki/kd en
+    # 0, subir kp hasta oscilacion sostenida (Ku, con periodo Tu), y
+    # calcular kp/ki/kd con la tabla de Z-N. IMPORTANTE: si se usa
+    # pid_ki > 0, hay que poner tambien pid_i_clamp > 0 (si queda en 0.0
+    # el termino integral se anula por el anti-windup).
+    pid_kp: [1.35, 1.35, 1.35, 1.35, 1.35, 0.0]
+    pid_ki: [22.43, 22.43, 22.43, 22.43, 22.43, 0.0]
+    pid_kd: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    pid_i_clamp: [0.005, 0.005, 0.005, 0.005, 0.005, 0.0]   # rad*s, limite del termino integral
+
+    # metodo de rele (Astrom-Hagglund) para hallar Ku/Tu sin llevar el PID
+    # hasta la inestabilidad real: mientras relay_joint_index (0-5) esta
+    # activo, esa articulacion ignora la trayectoria pedida y conmuta entre
+    # centro+amplitud y centro-amplitud segun el signo del error real,
+    # generando un ciclo limite acotado y estable por diseño. Con la
+    # amplitud del ciclo resultante (a, medida en /joint_states) se calcula
+    # Ku = 4*relay_amplitude_deg / (pi*a); Tu = periodo medido del ciclo.
+    # -1 (default) = desactivado, no interfiere con pid_*.
+    relay_joint_index: -1
+    relay_amplitude_deg: 1.0   # grados; se recorta automaticamente si 2x supera max_joint_step
+    relay_hysteresis_deg: 2.0  # grados; banda muerta para evitar chattering en el cruce por cero
+
+    # clamp_instead_of_abort: herramienta de DIAGNOSTICO (busqueda de
+    # Ku/Tu). En vez de abortar toda la trayectoria cuando un tick pide un
+    # salto > max_joint_step, recorta el comando a ese maximo y sigue
+    # corriendo (el limite de velocidad fisico se respeta igual). NO dejar
+    # activa en un trabajo real -- degrada la proteccion de seguridad
+    # (una trayectoria realmente descontrolada no abortaria, solo
+    # quedaria saturada en el limite de velocidad).
+    clamp_instead_of_abort: false
+    # feedback_filter_window: promedio movil de N muestras de
+    # self.arm.angles antes de usarlo en el error del PID/rele. 1 = sin
+    # filtrar. Suaviza el ruido puntual de una sola muestra que causaba
+    # abortos espurios con pid_kp alto (ver PID_TUNING.md, joint3) sin
+    # enmascarar una oscilacion real (que persiste en varias muestras
+    # seguidas). Subido de 3 a 5 tras un abort espurio en un trabajo real
+    # largo (5 joints simultaneos, ~30s) que las pruebas cortas de un solo
+    # joint no habian mostrado -- mas joints y mas tiempo dan mas
+    # oportunidades de toparse con el mismo evento raro de ruido. Agrega
+    # un retardo pequeño (~N/2 ticks) a la retroalimentacion -- si se sube
+    # pid_ki/pid_kd en el futuro, un filtro mas ancho puede desestabilizar
+    # el lazo (ver el caso de ki en joint3).
+    feedback_filter_window: 5
